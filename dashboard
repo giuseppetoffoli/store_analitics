@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VISION LAB OTTICA TOFFOLI Store Analytics Pro v3.0</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: sans-serif; background: #121212; color: white; padding: 20px; }
+        .card { background: #1e1e1e; padding: 20px; border-radius: 12px; margin-bottom: 25px; border: 1px solid #333; }
+        h2 { color: #00ff00; border-bottom: 1px solid #333; padding-bottom: 10px; margin-top: 0; display: flex; justify-content: space-between; align-items: center; }
+        
+        label { display: block; margin: 15px 0 5px; color: #aaa; font-size: 0.85em; text-transform: uppercase; font-weight: bold; }
+        input, select, button { width: 100%; padding: 12px; border-radius: 6px; border: none; margin-bottom: 10px; box-sizing: border-box; font-size: 16px; }
+        input, select { background: #2a2a2a; color: white; border: 1px solid #444; }
+        
+        .btn-add { background: #007bff; color: white; cursor: pointer; font-weight: bold; }
+        .btn-save { background: #28a745; color: white; font-size: 1.1em; font-weight: bold; cursor: pointer; }
+        .btn-del { background: #dc3545; color: white; width: auto; padding: 5px 10px; cursor: pointer; }
+        .btn-table { background: #6f42c1; color: white; margin-bottom: 20px; width: auto; padding: 10px 20px; cursor: pointer; border-radius: 8px; font-weight: bold; }
+
+        .grid-dynamic { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px; }
+        .item-row { display: flex; gap: 8px; margin-bottom: 8px; }
+        .item-row input { margin-bottom: 0; flex-grow: 1; }
+        
+        .table-stats { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85em; }
+        .table-stats th, .table-stats td { border: 1px solid #444; padding: 10px; text-align: left; }
+        .table-stats th { background: #252525; color: #00ff00; }
+
+        .chart-container { display: grid; grid-template-columns: 1fr; gap: 20px; margin-bottom: 25px; }
+        .chart-card { background: #1e1e1e; padding: 15px; border-radius: 12px; border: 1px solid #333; min-height: 400px; }
+        
+        .editable-title { background: transparent; color: #00ff00; border: none; font-size: 1.2em; font-weight: bold; width: auto; margin: 0; padding: 0; cursor: edit; }
+    </style>
+</head>
+<body>
+
+    <div style="text-align: center; margin-bottom: 30px;">
+        <h1 style="color: #00ff00; margin:0;">STORE ANALYTICS PRO v3.0</h1>
+    </div>
+
+    <div class="card">
+        <h2>1. Registrazione Ingresso</h2>
+        <div id="input-fields-area" class="grid-dynamic"></div>
+        <div>
+            <label>Importo Vendita (€)</label>
+            <input type="number" id="val-spesa" placeholder="0.00" step="0.01">
+        </div>
+        <button class="btn-save" onclick="saveCustomer()">REGISTRA CLIENTE</button>
+    </div>
+
+    <div class="card">
+        <h2>2. Analisi Performance</h2>
+        <div class="chart-container">
+            <div class="chart-card"><canvas id="mainChart"></canvas></div>
+        </div>
+        <div id="matrix-area"></div>
+    </div>
+
+    <div class="card">
+        <h2>
+            3. Configurazione Tabelle
+            <button class="btn-table" onclick="createNewTable()">+ Nuova Tabella</button>
+        </h2>
+        <div id="config-manager" class="grid-dynamic"></div>
+    </div>
+
+    <div class="card">
+        <h2>4. Ultimi Ingressi</h2>
+        <div id="log-entries"></div>
+        <button class="btn-add" style="background: #444; margin-top: 10px;" onclick="exportCSV()">Esporta CSV</button>
+    </div>
+
+    <script>
+        const defaultData = {
+            tables: {
+                "Canale": ["Passaparola", "Instagram", "Vetrina"],
+                "Prodotto": ["Lenti Progressive", "Lenti Monofocali", "Sole"],
+                "Promozione": ["Nessuna", "Coupon", "Sconto 20%"]
+            },
+            history: []
+        };
+
+        let db = JSON.parse(localStorage.getItem('store_analytics_v3')) || defaultData;
+        const TIPO_CLIENTE_KEY = "Tipo Cliente Esterno"; // Riservato per logica Nuovo/Ricorrente
+
+        function sync() {
+            localStorage.setItem('store_analytics_v3', JSON.stringify(db));
+            renderAll();
+        }
+
+        // --- GESTIONE TABELLE ---
+        function createNewTable() {
+            const name = prompt("Nome della tabella:");
+            if (name && !db.tables[name]) {
+                db.tables[name] = ["Opzione 1"];
+                sync();
+            }
+        }
+
+        function renameTable(oldName) {
+            const newName = prompt("Nuovo nome per la tabella:", oldName);
+            if (newName && newName !== oldName) {
+                db.tables[newName] = db.tables[oldName];
+                delete db.tables[oldName];
+                // Aggiorna anche lo storico per coerenza
+                db.history.forEach(e => {
+                    e.dati[newName] = e.dati[oldName];
+                    delete e.dati[oldName];
+                });
+                sync();
+            }
+        }
+
+        function deleteTable(name) {
+            if(confirm(`Eliminare la tabella ${name}?`)) {
+                delete db.tables[name];
+                sync();
+            }
+        }
+
+        function addOption(tableName) {
+            db.tables[tableName].push("Nuova Voce");
+            sync();
+        }
+
+        function editOption(tableName, index, newValue) {
+            db.tables[tableName][index] = newValue;
+            localStorage.setItem('store_analytics_v3', JSON.stringify(db));
+        }
+
+        function deleteOption(tableName, index) {
+            db.tables[tableName].splice(index, 1);
+            sync();
+        }
+
+        // --- GESTIONE INGRESSI ---
+        function saveCustomer() {
+            const entry = {
+                id: Date.now(),
+                data: new Date().toLocaleDateString('it-IT'),
+                spesa: parseFloat(document.getElementById('val-spesa').value) || 0,
+                isNuovo: document.getElementById('select-is-nuovo').value === "Nuovo",
+                dati: {}
+            };
+            Object.keys(db.tables).forEach(key => {
+                entry.dati[key] = document.getElementById(`select-${key}`).value;
+            });
+            db.history.unshift(entry);
+            document.getElementById('val-spesa').value = "";
+            sync();
+        }
+
+        function deleteEntry(id) {
+            db.history = db.history.filter(e => e.id !== id);
+            sync();
+        }
+
+        // --- RENDERING ---
+        function renderAll() {
+            // Input Area
+            const inputArea = document.getElementById('input-fields-area');
+            let inputHtml = `<div><label>Stato Cliente</label><select id="select-is-nuovo"><option value="Nuovo">Nuovo Cliente</option><option value="Ricorrente">Già Cliente</option></select></div>`;
+            inputHtml += Object.keys(db.tables).map(key => `
+                <div><label>${key}</label><select id="select-${key}">
+                    ${db.tables[key].map(opt => `<option value="${opt}">${opt}</option>`).join('')}
+                </select></div>
+            `).join('');
+            inputArea.innerHTML = inputHtml;
+
+            // Config Manager
+            const manager = document.getElementById('config-manager');
+            manager.innerHTML = Object.keys(db.tables).map(tableName => `
+                <div class="card" style="background:#252525">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
+                        <input class="editable-title" value="${tableName}" onchange="renameTable('${tableName}')" readonly onclick="renameTable('${tableName}')">
+                        <button class="btn-del" onclick="deleteTable('${tableName}')">×</button>
+                    </div>
+                    ${db.tables[tableName].map((opt, idx) => `
+                        <div class="item-row">
+                            <input type="text" value="${opt}" onchange="editOption('${tableName}', ${idx}, this.value)">
+                            <button class="btn-del" onclick="deleteOption('${tableName}', ${idx})">×</button>
+                        </div>
+                    `).join('')}
+                    <button class="btn-add" onclick="addOption('${tableName}')" style="margin-top:5px; font-size:12px;">+ Voce</button>
+                </div>
+            `).join('');
+
+            // Log
+            const logArea = document.getElementById('log-entries');
+            logArea.innerHTML = db.history.slice(0, 10).map(e => `
+                <div class="entry-row">
+                    <span><strong>${e.isNuovo ? '🆕' : '🔄'}</strong> ${e.data}</span>
+                    <span style="color:#ccc">${Object.values(e.dati).join(' | ')}</span>
+                    <span style="color:#00ff00">${e.spesa.toFixed(2)}€</span>
+                    <button class="btn-del" onclick="deleteEntry(${e.id})">×</button>
+                </div>
+            `).join('');
+
+            updateAnalytics();
+        }
+
+        let mainChart;
+        function updateAnalytics() {
+            const matrixArea = document.getElementById('matrix-area');
+            matrixArea.innerHTML = '';
+            
+            const firstKey = Object.keys(db.tables)[0];
+            if (!firstKey) return;
+
+            const labels = db.tables[firstKey];
+            const nuoviCount = labels.map(l => db.history.filter(e => e.dati[firstKey] === l && e.isNuovo).length);
+            const vecchiCount = labels.map(l => db.history.filter(e => e.dati[firstKey] === l && !e.isNuovo).length);
+
+            // Chart
+            const ctx = document.getElementById('mainChart').getContext('2d');
+            if(mainChart) mainChart.destroy();
+            mainChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        { label: 'Nuovi', data: nuoviCount, backgroundColor: '#00ff00' },
+                        { label: 'Ricorrenti', data: vecchiCount, backgroundColor: '#007bff' }
+                    ]
+                },
+                options: { responsive: true, maintainAspectRatio: false, scales: { x: { stacked: true }, y: { stacked: true } } }
+            });
+
+            // Generazione Matrice per ogni tabella
+            Object.keys(db.tables).forEach(tableName => {
+                let html = `<h3>Dettaglio: ${tableName}</h3><table class="table-stats">
+                    <thead><tr><th>Voce</th><th>Nuovi</th><th>Ricorrenti</th><th>Tot. Clienti</th><th>Tot. Incasso (€)</th></tr></thead><tbody>`;
+                
+                db.tables[tableName].forEach(opt => {
+                    const filtered = db.history.filter(e => e.dati[tableName] === opt);
+                    const n = filtered.filter(e => e.isNuovo).length;
+                    const r = filtered.filter(e => !e.isNuovo).length;
+                    const spesa = filtered.reduce((acc, curr) => acc + curr.spesa, 0);
+                    html += `<tr><td>${opt}</td><td>${n}</td><td>${r}</td><td>${n+r}</td><td><strong>${spesa.toFixed(2)}€</strong></td></tr>`;
+                });
+                
+                html += `</tbody></table>`;
+                matrixArea.innerHTML += html;
+            });
+        }
+
+        function exportCSV() {
+            let csv = "Data,Tipo Cliente,Spesa," + Object.keys(db.tables).join(",") + "\n";
+            db.history.forEach(e => {
+                csv += `${e.data},${e.isNuovo?'Nuovo':'Ricorrente'},${e.spesa},${Object.keys(db.tables).map(k=>e.dati[k]).join(",")}\n`;
+            });
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'analytics.csv';
+            a.click();
+        }
+
+        renderAll();
+    </script>
+</body>
+</html>
